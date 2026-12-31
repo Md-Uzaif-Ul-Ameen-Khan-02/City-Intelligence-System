@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>City Intelligence System</title>
+<link href="https://fonts.googleapis.com/css2?family=Anek+Latin:wdth,wght@75..125,400..700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.2.6/purify.min.js"></script>
+<style>
+:root{--bg:#eef2f5;--card:#fff;--ink:#14233b;--mute:#586579;--blue:#1d57ad;--gold:#f2a900;--line:#d3dbe4}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.6 "Anek Latin",system-ui,sans-serif;display:flex;flex-direction:column}
+header{background:var(--ink);color:#fff;padding:14px max(16px,calc(50% - 380px));display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:4px solid var(--gold)}
+h1{margin:0;font-size:1.3rem;font-stretch:118%;line-height:1.2}
+main{flex:1;overflow-y:auto;padding:24px max(16px,calc(50% - 380px))}
+h2{font-size:clamp(1.8rem,6vw,2.8rem);font-stretch:80%;line-height:1.1;margin:24px 0 8px}
+button{font:600 .95rem "Anek Latin",system-ui,sans-serif;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:6px;padding:9px 16px;cursor:pointer}
+button.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.examples{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+.you{margin:20px 0 12px auto;width:fit-content;max-width:85%;background:var(--blue);color:#fff;padding:10px 16px;border-radius:14px 14px 2px 14px;white-space:pre-wrap}
+.report{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--ink);border-radius:4px;padding:4px 22px;overflow-wrap:anywhere}
+.report a{color:var(--blue)}
+.slip{background:#fff6dc;border:2px dashed var(--gold);border-radius:8px;padding:14px 18px;margin:12px 0}
+.slip p{margin:0 0 10px}
+.slip button{margin-right:8px}
+.note{color:var(--mute);margin:10px 0}
+form{display:flex;gap:8px;padding:14px max(16px,calc(50% - 380px)) calc(14px + env(safe-area-inset-bottom,0px));background:var(--card);border-top:1px solid var(--line)}
+input{flex:1;min-width:0;font:inherit;padding:10px 14px;border:1px solid var(--line);border-radius:6px;color:var(--ink)}
+</style>
+</head>
+<body>
+<header>
+  <h1>City Intelligence System</h1>
+  <button id="reset" type="button">New conversation</button>
+</header>
+<main id="log" aria-live="polite"></main>
+<form id="form">
+  <input id="q" aria-label="Your question" placeholder="Ask about weather or news in an Indian city" autocomplete="off">
+  <button class="primary" id="send">Send</button>
+</form>
+<script>
+const $ = id => document.getElementById(id);
+const names = {get_weather: "check the current weather", search_city_news: "search today’s news"};
+let session, busy = false, waiting = false;
+
+function add(cls, text) {
+  const el = document.createElement("div");
+  el.className = cls;
+  el.textContent = text || "";
+  $("log").append(el);
+  el.scrollIntoView({block: "nearest"});
+  return el;
+}
+
+function lock() {
+  $("send").disabled = $("q").disabled = busy || waiting;
+}
+
+function start() {
+  session = Date.now().toString(36) + Math.random().toString(36).slice(2);
+  busy = waiting = false;
+  $("log").innerHTML = "<h2>What’s happening in your city?</h2><p class='note'>Get current weather and the latest news for any city in India. You approve each lookup before it runs.</p><div class='examples'></div>";
+  ["Weather in Bengaluru", "Latest news in Mumbai", "Weather and news in Delhi"].forEach(t => {
+    const b = document.createElement("button");
+    b.textContent = t;
+    b.onclick = () => ask(t);
+    $("log").querySelector(".examples").append(b);
+  });
+  lock();
+}
+
+async function call(url, body) {
+  const mine = session;
+  busy = true; lock();
+  const note = add("note", "Working on it…");
+  try {
+    const res = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({session: mine, ...body})});
+    const data = await res.json().catch(() => ({}));
+    if (mine !== session) return;
+    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "The server could not respond. Please try again.");
+    show(data);
+  } catch (e) {
+    if (mine === session) { waiting = false; add("note", e.message); }
+  } finally {
+    note.remove();
+    if (mine === session) { busy = false; lock(); }
+  }
+}
+
+function show(data) {
+  waiting = data.type === "approval";
+  if (!waiting) {
+    const el = add("report");
+    if (window.marked && window.DOMPurify) {
+      el.innerHTML = DOMPurify.sanitize(marked.parse(data.text));
+      el.querySelectorAll("a").forEach(a => { a.target = "_blank"; a.rel = "noopener"; });
+    } else el.textContent = data.text;
+    el.scrollIntoView();
+    return;
+  }
+  const slip = add("slip");
+  const p = document.createElement("p");
+  p.textContent = `The agent wants to ${names[data.tool] || data.tool} (${Object.values(data.args).join(", ")}).`;
+  slip.append(p);
+  [["Approve", true], ["Deny", false]].forEach(([label, ok]) => {
+    const b = document.createElement("button");
+    b.textContent = label;
+    if (ok) b.className = "primary";
+    b.onclick = () => {
+      slip.textContent = `${ok ? "Approved" : "Denied"}: ${p.textContent}`;
+      call("/api/decision", {call_id: data.call_id, approve: ok});
+    };
+    slip.append(b);
+  });
+  slip.scrollIntoView({block: "nearest"});
+}
+
+function ask(text) {
+  text = text.trim();
+  if (!text || busy || waiting) return;
+  $("q").value = "";
+  if (text.toLowerCase() === "exit") {
+    start();
+    add("note", "Thank you for using City Intelligence System!");
+    return;
+  }
+  $("log").querySelector(".examples")?.remove();
+  add("you", text);
+  call("/api/message", {text});
+}
+
+$("form").onsubmit = e => { e.preventDefault(); ask($("q").value); };
+$("reset").onclick = start;
+start();
+</script>
+</body>
+</html>
